@@ -162,7 +162,7 @@ export const RACE_SKIN: Record<HeroLook['race'], string> = {
 /** The weapon-based look every hero had before looks were customisable (also the migration's backfill). */
 export function defaultLookFor(equipment: Record<string, Gear>): HeroLook {
     const family = familyOf(equipment.weapon);
-    const base = { race: 'human' as const, skin: '#ffffff', hair_color: null, height: 100, build: 100 };
+    const base = { race: 'human' as const, skin: '#ffffff', hair_color: null, height: 100, build: 100, cloth: null, eyes: '#2a1a12' };
     if (family === 'staff' || family === 'wand') return { ...base, gender: 'female', outfit: 'peasant', hair: 'long', beard: false };
     if (family === 'bow' || family === 'dagger') return { ...base, gender: 'male', outfit: 'ranger_hooded', hair: 'buzzed', beard: false };
     if (family === 'crossbow' || family === 'spear') return { ...base, gender: 'female', outfit: 'ranger_hooded', hair: 'buzzed_female', beard: false };
@@ -176,16 +176,28 @@ function heroParts(h: HeroLook) {
     if (style) hair.push(style);
     if (h.gender === 'male' && h.beard) hair.push('Hair_Beard');
     const look: QLook = { outfit: `${g}_${h.outfit === 'peasant' ? 'Peasant' : 'Ranger'}`, body: `Superhero_${g}_FullBody`, hair };
-    const tint: QTint = { skin: h.skin, hair: h.hair_color ?? undefined, hairScale: 1.75 };
+    const tint: QTint = {
+        skin: h.skin,
+        hair: h.hair_color ?? undefined,
+        cloth: h.cloth ?? undefined,
+        eyes: h.eyes || '#2a1a12',
+        hairScale: 1.75,
+    };
+    if (h.race === 'undead') {
+        tint.emissive = '#6ec8b8';
+        tint.emissiveIntensity = 0.22;
+        tint.opacity = 0.92;
+        tint.eyeEmissive = h.eyes || '#7dffc8';
+    }
     const [rx, ry, rz] = RACE_SCALE[h.race] ?? RACE_SCALE.human;
     const k = Math.min(1.2, Math.max(0.85, h.build / 100));
     const tall = Math.min(1.1, Math.max(0.9, h.height / 100));
     return { look, tint, scale: [rx * k, ry * tall, rz * k] as [number, number, number] };
 }
 
-/** Pointed ears (elves) and tusks (orcs) are small primitives parented to the head bone; the kit has neither. */
+/** Pointed ears, tusks, horns, and dwarf brows — small primitives parented to the head bone; the kit has none. */
 function addRaceBits(rig: Object3D, h: HeroLook) {
-    if (h.race !== 'elf' && h.race !== 'orc') return;
+    if (h.race === 'human') return;
     const head = rig.getObjectByName('Head');
     if (!head) return;
     const female = h.gender === 'female';
@@ -200,14 +212,47 @@ function addRaceBits(rig: Object3D, h: HeroLook) {
             ear.rotation.set(-0.45, 0, -side * 1.15);
             head.add(ear);
         }
-    } else {
-        const mat = new MeshStandardMaterial({ color: '#efe6cf', roughness: 0.5 });
-        const geo = new ConeGeometry(0.0095, 0.042, 6);
+    } else if (h.race === 'orc') {
+        const tuskMat = new MeshStandardMaterial({ color: '#efe6cf', roughness: 0.5 });
+        const tuskGeo = new ConeGeometry(0.0095, 0.042, 6);
         for (const side of [1, -1]) {
-            const tusk = new Mesh(geo, mat);
+            const tusk = new Mesh(tuskGeo, tuskMat);
             tusk.position.set(side * 0.017, female ? 0.036 : 0.042, female ? 0.09 : 0.1);
             tusk.rotation.set(0.15, 0, -side * 0.18);
             head.add(tusk);
+        }
+        const hornMat = new MeshStandardMaterial({ color: '#3a2a22', roughness: 0.65 });
+        const hornGeo = new ConeGeometry(0.016, 0.09, 7);
+        for (const side of [1, -1]) {
+            const horn = new Mesh(hornGeo, hornMat);
+            horn.position.set(side * 0.055, female ? 0.16 : 0.175, -0.02);
+            horn.rotation.set(-0.55, 0, -side * 0.35);
+            head.add(horn);
+        }
+    } else if (h.race === 'dwarf') {
+        const brow = new Mesh(
+            new ConeGeometry(0.05, 0.028, 6),
+            new MeshStandardMaterial({ color: new Color('#c49a6c').multiply(new Color(h.skin)), roughness: 0.8 }),
+        );
+        brow.scale.set(1.6, 0.55, 0.55);
+        brow.position.set(0, female ? 0.1 : 0.108, 0.078);
+        brow.rotation.set(1.2, 0, 0);
+        head.add(brow);
+    } else if (h.race === 'undead') {
+        // Faint hollow glow discs over the eyes so undead read even when the iris tint is dark.
+        const glow = new MeshStandardMaterial({
+            color: new Color(h.eyes || '#7dffc8'),
+            emissive: new Color(h.eyes || '#7dffc8'),
+            emissiveIntensity: 0.85,
+            transparent: true,
+            opacity: 0.55,
+            roughness: 0.4,
+        });
+        for (const side of [1, -1]) {
+            const disc = new Mesh(new ConeGeometry(0.014, 0.006, 8), glow);
+            disc.position.set(side * 0.028, female ? 0.092 : 0.098, 0.092);
+            disc.rotation.set(Math.PI / 2, 0, 0);
+            head.add(disc);
         }
     }
 }
@@ -217,7 +262,10 @@ export interface QTint {
     skin?: string;
     cloth?: string;
     hair?: string;
+    eyes?: string;
     emissive?: string;
+    emissiveIntensity?: number;
+    eyeEmissive?: string;
     opacity?: number;
     /** Hair textures are mid-grey; scale the colour up so light shades (blonde, platinum) still read. */
     hairScale?: number;
@@ -231,11 +279,24 @@ function applyTint(root: Object3D, tint: QTint) {
         const next = list.map((m) => {
             const mat = (m as MeshStandardMaterial).clone();
             const name = mat.name ?? '';
-            const colour = /Hair/.test(name) ? tint.hair : /Regular|Superhero/.test(name) ? tint.skin : /Eyes/.test(name) ? undefined : tint.cloth;
+            const isHair = /Hair/.test(name);
+            const isSkin = /Regular|Superhero/.test(name);
+            const isEyes = /Eyes/.test(name);
+            const colour = isHair ? tint.hair : isEyes ? tint.eyes : isSkin ? tint.skin : tint.cloth;
             if (colour) mat.color = new Color(colour);
-            if (colour && tint.hairScale && /Hair/.test(name)) mat.color.multiplyScalar(tint.hairScale);
-            if (tint.emissive) { mat.emissive = new Color(tint.emissive); mat.emissiveIntensity = 0.3; }
-            if (tint.opacity !== undefined && tint.opacity < 1) { mat.transparent = true; mat.opacity = tint.opacity; mat.depthWrite = false; }
+            if (colour && tint.hairScale && isHair) mat.color.multiplyScalar(tint.hairScale);
+            if (isEyes && tint.eyeEmissive) {
+                mat.emissive = new Color(tint.eyeEmissive);
+                mat.emissiveIntensity = 0.7;
+            } else if (tint.emissive && isSkin) {
+                mat.emissive = new Color(tint.emissive);
+                mat.emissiveIntensity = tint.emissiveIntensity ?? 0.3;
+            }
+            if (tint.opacity !== undefined && tint.opacity < 1 && (isSkin || isEyes)) {
+                mat.transparent = true;
+                mat.opacity = tint.opacity;
+                mat.depthWrite = false;
+            }
             return mat;
         });
         mesh.material = Array.isArray(mesh.material) ? next : next[0];
@@ -329,7 +390,7 @@ export function QuaterniusHero({ equipment, cue, speed = 1, look: lookOverride, 
         if (hero && hero.outfit !== 'ranger_hooded') rig.traverse((o) => { if (/_Head_Hood/.test(o.name)) o.visible = false; });
         return rig;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [outfit.scene, body.scene, look.hair.join(), JSON.stringify(tint ?? null), hero?.race, hero?.gender, hero?.skin, hero?.outfit]);
+    }, [outfit.scene, body.scene, look.hair.join(), JSON.stringify(tint ?? null), hero?.race, hero?.gender, hero?.skin, hero?.outfit, hero?.eyes, hero?.cloth, hero?.beard, hero?.hair]);
 
     const ranged = mainFamily === 'bow' || mainFamily === 'crossbow';
     const caster = ranged || mainFamily === 'staff' || mainFamily === 'wand';

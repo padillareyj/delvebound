@@ -683,6 +683,7 @@ class GameQueries
             'injury_runs_left' => (int) $char['injury_runs_left'],
             'unread' => DB::table('mail')->where('character_id', $char['id'])->where('is_read', 0)->whereNull('deleted_at')->count(),
             'row_version' => (int) $char['row_version'],
+            'look_set' => HeroLook::decode($char['look'] ?? null) !== null,
         ];
     }
 

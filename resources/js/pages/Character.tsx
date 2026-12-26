@@ -508,7 +508,10 @@ export default function Character({
 
                 {tab === 'look' && (
                     <Panel title="Appearance">
-                        <p className="mb-4 text-sm text-ink-400">Choose how your hero looks in the 3D preview and battle replays. This is cosmetic only and never changes stats.</p>
+                        <p className="mb-4 text-sm text-ink-400">
+                            Dress your hero for the 3D preview and battle replays — race flair, dyes, eyes, hair, the works.
+                            Purely cosmetic; stats and the simulation never see this.
+                        </p>
                         <Suspense fallback={<div className="h-96 animate-pulse rounded-xl bg-ink-900/40" />}>
                             <HeroLookEditor saved={c.look} equipment={equipment} rowVersion={c.row_version} />
                         </Suspense>

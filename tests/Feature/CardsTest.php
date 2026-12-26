@@ -72,7 +72,7 @@ class CardsTest extends TestCase
         $this->assertSame(1, DB::connection('admin')->table('item_instance_cards')->where('item_instance_id', $itemId)->count());
 
         $page = $this->actingAs($this->account)->get('/character?tab=cards')->assertOk()->viewData('page')['props'];
-        $this->assertSame(40, $page['cardBagCap']);
+        $this->assertSame(50, $page['cardBagCap']);
         $this->assertSame([], $page['cardsBag']);
         $slotted = collect($page['inventory'])->firstWhere('id', $itemId)
             ?? collect($page['equipment'])->firstWhere('id', $itemId);

@@ -4,7 +4,7 @@ namespace App\Game;
 
 /**
  * RO-style random card slots and monster cards (DESIGN.md §6.10).
- * Gear rolls card_slots on drop; monsters may drop a random card; website/bots socket them.
+ * Gear rolls card_slots on drop; monsters may drop a themed card; website/bots socket them.
  */
 final class Cards
 {
@@ -26,24 +26,78 @@ final class Cards
         return max(0, min((int) $cards['max_slots'], $picked));
     }
 
-    public static function rollRarity(array $balance, float $luckFactor, Rng $rng): array
+    public static function rollRarity(array $balance, float $luckFactor, Rng $rng, ?string $floor = null): array
     {
         $tiers = $balance['cards']['rarity'];
+        $floorIndex = 0;
+        if ($floor !== null) {
+            foreach ($tiers as $index => $tier) {
+                if ($tier['name'] === $floor) {
+                    $floorIndex = $index;
+                    break;
+                }
+            }
+        }
         $weights = [];
         foreach ($tiers as $index => $tier) {
+            if ($index < $floorIndex) {
+                continue;
+            }
             $weight = (float) $tier['weight'];
             if ($index >= 1) {
                 $weight *= 1 + $luckFactor * $index;
             }
             $weights[$index] = $weight;
         }
+        if ($weights === []) {
+            return $tiers[0];
+        }
 
         return $tiers[(int) Loot::weightedKey($weights, $rng, fn ($w) => $w)];
     }
 
-    public static function rollBonuses(int $ilvl, array $tier, array $balance, Rng $rng): array
+    /**
+     * Preferred bonus keys for this monster (RO flavour without a fixed card table).
+     *
+     * @return list<string>
+     */
+    public static function themesFor(array $monster, array $balance): array
+    {
+        $hay = strtolower(trim(
+            ($monster['base_name'] ?? '').' '
+            .($monster['name'] ?? '').' '
+            .($monster['code'] ?? '')
+        ));
+        $prefer = [];
+        foreach ($balance['cards']['themes'] ?? [] as $row) {
+            $pattern = (string) ($row['match'] ?? '');
+            if ($pattern === '' || ! @preg_match('/'.$pattern.'/i', $hay)) {
+                continue;
+            }
+            foreach ($row['prefer'] ?? [] as $key) {
+                $prefer[] = (string) $key;
+            }
+        }
+        if ($prefer === []) {
+            $prefer = (($monster['damage_type'] ?? 'physical') === 'magic')
+                ? ['mres', 'attack_pct', 'xp_pct']
+                : ['attack', 'hp', 'crit_pct'];
+        }
+        if (! empty($monster['is_boss'])) {
+            array_push($prefer, 'attack_pct', 'hp_pct', 'xp_pct');
+        }
+
+        return array_values(array_unique($prefer));
+    }
+
+    /**
+     * @param  list<string>|null  $prefer
+     * @return array<string, float|int>
+     */
+    public static function rollBonuses(int $ilvl, array $tier, array $balance, Rng $rng, ?array $prefer = null): array
     {
         $pool = $balance['cards']['bonus_pool'];
+        $bias = (float) ($balance['cards']['theme_bias'] ?? 1.0);
         $count = min((int) $tier['affixes'], count($pool));
         $bonuses = [];
         $used = [];
@@ -57,7 +111,14 @@ final class Cards
             if ($eligible === []) {
                 break;
             }
-            $pick = Loot::weightedPick($eligible, $rng, fn () => 1.0);
+            $pick = Loot::weightedPick($eligible, $rng, function (array $row) use ($prefer, $bias) {
+                $w = 1.0;
+                if (is_array($prefer) && in_array($row['stat_key'], $prefer, true)) {
+                    $w *= $bias;
+                }
+
+                return $w;
+            });
             $used[] = $pick['stat_key'];
             $lo = (float) $pick['min'] + (float) $pick['per_ilvl'] * max(0, $ilvl - 1);
             $hi = (float) $pick['max'] + (float) $pick['per_ilvl'] * max(0, $ilvl - 1);
@@ -71,6 +132,35 @@ final class Cards
         ksort($bonuses);
 
         return $bonuses;
+    }
+
+    /** Strongest bonus (by score weight × value) drives the RO-style epithet. */
+    public static function epithetFor(array $bonuses, array $balance): ?string
+    {
+        if ($bonuses === []) {
+            return null;
+        }
+        $weights = $balance['cards']['score_weights'] ?? [];
+        $epithets = $balance['cards']['epithets'] ?? [];
+        $bestKey = null;
+        $bestScore = null;
+        foreach ($bonuses as $key => $value) {
+            $score = (float) ($weights[$key] ?? 0.5) * (float) $value;
+            if ($bestScore === null || $score > $bestScore) {
+                $bestScore = $score;
+                $bestKey = (string) $key;
+            }
+        }
+
+        return is_string($bestKey) ? ($epithets[$bestKey] ?? null) : null;
+    }
+
+    public static function displayName(string $monsterName, array $bonuses, bool $boss, array $balance): string
+    {
+        $base = $boss ? "MVP {$monsterName} Card" : "{$monsterName} Card";
+        $epithet = self::epithetFor($bonuses, $balance);
+
+        return $epithet ? "{$base} {$epithet}" : $base;
     }
 
     public static function sellValue(int $ilvl, array $tier, array $balance): int
@@ -87,12 +177,16 @@ final class Cards
     public static function rollCard(array $monster, float $luckFactor, array $balance, Rng $rng, string $source = 'drop'): array
     {
         $ilvl = max(1, (int) ($monster['level'] ?? 1));
-        $tier = self::rollRarity($balance, $luckFactor, $rng);
-        $bonuses = self::rollBonuses($ilvl, $tier, $balance, $rng);
+        $boss = ! empty($monster['is_boss']);
+        $floor = $boss ? ($balance['cards']['boss_rarity_floor'] ?? null) : null;
+        $tier = self::rollRarity($balance, $luckFactor, $rng, is_string($floor) ? $floor : null);
+        $prefer = self::themesFor($monster, $balance);
+        $bonuses = self::rollBonuses($ilvl, $tier, $balance, $rng, $prefer);
+        $monsterName = (string) ($monster['base_name'] ?? $monster['name'] ?? 'Monster');
 
         return [
             'id' => null,
-            'display_name' => ($monster['base_name'] ?? $monster['name'] ?? 'Monster').' Card',
+            'display_name' => self::displayName($monsterName, $bonuses, $boss, $balance),
             'monster_code' => $monster['code'] ?? null,
             'rarity' => $tier['name'],
             'item_level' => $ilvl,
@@ -100,6 +194,8 @@ final class Cards
             'sell_value' => self::sellValue($ilvl, $tier, $balance),
             'source' => $source,
             'status' => 'owned',
+            'theme' => $prefer,
+            'boss' => $boss,
         ];
     }
 
@@ -107,15 +203,17 @@ final class Cards
     {
         $c = $balance['cards'];
         $chance = (float) $c['drop_chance_base'] * (1 + (float) $c['luk_drop_bonus'] * $charLuk);
-        if (! empty($monster['is_boss'])) {
+        $boss = ! empty($monster['is_boss']);
+        if ($boss) {
             $chance *= (float) $c['boss_drop_mult'];
         }
         $chance = min((float) $c['drop_chance_cap'], $chance);
         if ($rng->random() >= $chance) {
             return null;
         }
+        $luck = $luckFactor + ($boss ? (float) ($c['boss_luck_bonus'] ?? 0.25) : 0);
 
-        return self::rollCard($monster, $luckFactor + (float) ($monster['is_boss'] ? 0.25 : 0), $balance, $rng, ! empty($monster['is_boss']) ? 'boss' : 'drop');
+        return self::rollCard($monster, $luck, $balance, $rng, $boss ? 'boss' : 'drop');
     }
 
     public static function score(array $card, array $balance): float
@@ -124,6 +222,9 @@ final class Cards
         $total = 0.0;
         foreach ($card['bonuses'] ?? [] as $key => $value) {
             $total += (float) ($weights[$key] ?? 0.5) * (float) $value;
+        }
+        if (! empty($card['boss'])) {
+            $total *= 1.1;
         }
 
         return $total;

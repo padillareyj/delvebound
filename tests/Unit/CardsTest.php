@@ -39,8 +39,10 @@ class CardsTest extends GameTestCase
         $this->assertEquals($first, $second);
 
         $card = Cards::rollCard($monster, 0.5, $balance, Rng::trip(7, 2));
-        $this->assertSame('Wolf Card', $card['display_name']);
+        $this->assertStringStartsWith('Wolf Card', $card['display_name']);
+        $this->assertMatchesRegularExpression('/ of /', $card['display_name']);
         $this->assertNotEmpty($card['bonuses']);
+        $this->assertContains('speed', $card['theme']);
 
         $item = [
             'id' => 1,
@@ -80,6 +82,37 @@ class CardsTest extends GameTestCase
         $pulled = Cards::remove($item, 0);
         $this->assertSame('owned', $pulled['status']);
         $this->assertNull($item['cards'][0]);
+    }
+
+    public function test_themes_bias_and_boss_mvp_name(): void
+    {
+        $balance = self::$balance;
+        $wolfTheme = Cards::themesFor(['name' => 'Forest Wolf', 'code' => 'forest_wolf', 'damage_type' => 'physical'], $balance);
+        $this->assertContains('speed', $wolfTheme);
+        $this->assertContains('crit_pct', $wolfTheme);
+
+        $boss = [
+            'code' => 'bone_lord', 'name' => 'Bone Lord', 'base_name' => 'Bone Lord',
+            'level' => 10, 'is_boss' => true, 'damage_type' => 'physical',
+        ];
+        $card = Cards::rollCard($boss, 1.0, $balance, Rng::trip(3, 9));
+        $this->assertStringStartsWith('MVP Bone Lord Card', $card['display_name']);
+        $this->assertTrue($card['boss']);
+        $this->assertNotSame('common', $card['rarity']);
+
+        $hits = 0;
+        for ($seed = 1; $seed <= 40; $seed++) {
+            $rolled = Cards::rollCard(
+                ['code' => 'giant_rat', 'name' => 'Giant Rat', 'base_name' => 'Giant Rat', 'level' => 1, 'is_boss' => false],
+                0.2,
+                $balance,
+                Rng::trip($seed, 4),
+            );
+            if (isset($rolled['bonuses']['hp']) || isset($rolled['bonuses']['hp_pct']) || isset($rolled['bonuses']['defense'])) {
+                $hits++;
+            }
+        }
+        $this->assertGreaterThan(12, $hits, 'Rat cards should often roll vitality / defense themes');
     }
 
     public function test_bot_socket_fills_empty_slots_cheapest_best_first(): void

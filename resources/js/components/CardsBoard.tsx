@@ -55,13 +55,16 @@ export default function CardsBoard({ rowVersion, cards, bagCap, equipment, inven
                 action={<span className="text-xs tabular-nums text-ink-400">{cards.length}/{bagCap}</span>}
             >
                 <p className="mb-3 text-sm text-ink-400">
-                    Monster cards drop on kills. Pick one, then click an empty socket on the right.
+                    Monster cards drop on kills — themed like Ragnarok (wolves lean speed, goblins lean gold, bosses drop MVP cards).
+                    Pick one, then click an empty socket on the right.
                 </p>
                 {cards.length === 0 ? (
                     <p className="text-sm text-ink-500">No loose cards yet. Slay monsters on expeditions.</p>
                 ) : (
                     <ul className="space-y-2">
-                        {cards.map((card) => (
+                        {cards.map((card) => {
+                            const mvp = card.display_name.startsWith('MVP ');
+                            return (
                             <li key={card.id}>
                                 <button
                                     type="button"
@@ -71,13 +74,22 @@ export default function CardsBoard({ rowVersion, cards, bagCap, equipment, inven
                                         'w-full rounded-lg border bg-ink-900/50 px-3 py-2 text-left transition',
                                         RARITY_BORDER[card.rarity],
                                         picked === card.id && 'ring-2 ring-lantern-400/70',
+                                        mvp && 'bg-gradient-to-r from-lantern-500/10 to-transparent',
                                     )}
                                 >
                                     <div className="flex items-start justify-between gap-2">
                                         <div>
-                                            <div className={clsx('font-semibold', RARITY_TEXT[card.rarity])}>{card.display_name}</div>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                {mvp && (
+                                                    <span className="rounded border border-lantern-400/50 bg-lantern-400/15 px-1.5 py-px text-[10px] font-bold uppercase tracking-wider text-lantern-200">
+                                                        MVP
+                                                    </span>
+                                                )}
+                                                <div className={clsx('font-semibold', RARITY_TEXT[card.rarity])}>{card.display_name}</div>
+                                            </div>
                                             <div className="text-[11px] uppercase tracking-wider text-ink-400">
                                                 {card.rarity} · iLvl {card.item_level}
+                                                {card.source === 'boss' ? ' · boss drop' : ''}
                                             </div>
                                             <ul className="mt-1 space-y-0.5 text-xs text-moss-400">
                                                 {Object.entries(card.bonuses).map(([key, value]) => (
@@ -99,7 +111,8 @@ export default function CardsBoard({ rowVersion, cards, bagCap, equipment, inven
                                     </div>
                                 </button>
                             </li>
-                        ))}
+                            );
+                        })}
                     </ul>
                 )}
             </Panel>

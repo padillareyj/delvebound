@@ -22,6 +22,9 @@ final class HeroLook
 
     private const HEX = '/^#[0-9a-fA-F]{6}$/';
 
+    /** Default brown iris when the player leaves eyes unset. */
+    public const DEFAULT_EYES = '#2a1a12';
+
     /** @return array<string, list<string>> */
     public static function rules(): array
     {
@@ -35,6 +38,8 @@ final class HeroLook
             'outfit' => ['required', 'in:'.implode(',', self::OUTFITS)],
             'height' => ['required', 'integer', 'between:'.self::HEIGHT[0].','.self::HEIGHT[1]],
             'build' => ['required', 'integer', 'between:'.self::BUILD[0].','.self::BUILD[1]],
+            'cloth' => ['nullable', 'string', 'regex:'.self::HEX],
+            'eyes' => ['nullable', 'string', 'regex:'.self::HEX],
         ];
     }
 
@@ -53,13 +58,23 @@ final class HeroLook
             'outfit' => (string) $data['outfit'],
             'height' => (int) $data['height'],
             'build' => (int) $data['build'],
+            'cloth' => isset($data['cloth']) && $data['cloth'] !== '' ? strtolower((string) $data['cloth']) : null,
+            'eyes' => isset($data['eyes']) && $data['eyes'] !== '' ? strtolower((string) $data['eyes']) : self::DEFAULT_EYES,
         ];
     }
 
     /** The weapon-based look heroes had before looks existed (keyed by the weapon's art family). */
     public static function presetForFamily(?string $family): array
     {
-        $base = ['race' => 'human', 'skin' => '#ffffff', 'hair_color' => null, 'height' => 100, 'build' => 100];
+        $base = [
+            'race' => 'human',
+            'skin' => '#ffffff',
+            'hair_color' => null,
+            'height' => 100,
+            'build' => 100,
+            'cloth' => null,
+            'eyes' => self::DEFAULT_EYES,
+        ];
 
         return match ($family) {
             'staff', 'wand' => $base + ['gender' => 'female', 'outfit' => 'peasant', 'hair' => 'long', 'beard' => false],
@@ -79,6 +94,9 @@ final class HeroLook
         if (! is_array($data)) {
             return null;
         }
+        // Older looks omit cloth/eyes; fill defaults so validation still passes.
+        $data['cloth'] = $data['cloth'] ?? null;
+        $data['eyes'] = $data['eyes'] ?? self::DEFAULT_EYES;
         $validator = validator($data, self::rules());
 
         return $validator->fails() ? null : self::normalize($data);

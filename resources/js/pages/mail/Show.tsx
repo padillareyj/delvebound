@@ -63,6 +63,12 @@ export default function MailShow({ letter }: { letter: Letter }) {
     const tz = useTimezone();
     const found = lootBriefs(letter.payload, 'items');
     const lost = lootBriefs(letter.payload, 'lost_items');
+    const events = Array.isArray(letter.payload?.events)
+        ? (letter.payload.events as Array<Record<string, unknown>>).flatMap((row) => {
+            const summary = typeof row.summary === 'string' ? row.summary : null;
+            return summary ? [summary] : [];
+        })
+        : [];
     return (
         <>
             <Head title={letter.subject} />
@@ -84,10 +90,22 @@ export default function MailShow({ letter }: { letter: Letter }) {
                         <h1 className="mt-2 text-2xl font-bold text-lantern-200">{letter.subject}</h1>
                         <p className="mt-1 text-xs text-ink-400">{formatDateTime(letter.created_at, tz)}</p>
                     </div>
-                    {(found.length > 0 || lost.length > 0) && (
+                    {(found.length > 0 || lost.length > 0 || events.length > 0) && (
                         <div className="space-y-4 border-b border-ink-700/70 px-6 py-5">
                             <LootStrip title="Carried home" items={found} />
                             <LootStrip title="Left behind" items={lost} faded />
+                            {events.length > 0 && (
+                                <div>
+                                    <div className="label">Along the road</div>
+                                    <ul className="mt-2 space-y-1.5">
+                                        {events.map((summary, index) => (
+                                            <li key={`${summary}-${index}`} className="rounded-lg border border-lantern-500/30 bg-lantern-500/5 px-3 py-2 text-sm text-lantern-100">
+                                                ★ {summary}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
                         </div>
                     )}
                     <div className="scroll-thin overflow-x-auto px-6 py-5">

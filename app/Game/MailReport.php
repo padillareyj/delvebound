@@ -130,7 +130,11 @@ final class MailReport
         $lines[] = '';
         foreach ($result['encounters'] as $enc) {
             $names = implode(', ', $enc['names'] ?? []) ?: 'the road ahead';
-            $title = $enc['is_boss'] ? "#{$enc['seq']}  BOSS: {$names}" : "#{$enc['seq']}  {$names}";
+            $title = match (true) {
+                ($enc['event_code'] ?? null) === 'ambush' => "#{$enc['seq']}  AMBUSH: {$names}",
+                ! empty($enc['is_boss']) => "#{$enc['seq']}  BOSS: {$names}",
+                default => "#{$enc['seq']}  {$names}",
+            };
             $lines[] = "{$title}  ".strtoupper(str_replace('_', ' ', $enc['result']))." in {$enc['rounds']} rounds   HP {$enc['hp_before']} → {$enc['hp_after']}";
             if ($enc['xp'] || $enc['gold']) {
                 $lines[] = "    +{$enc['xp']} XP · +{$enc['gold']} g · dealt {$enc['damage_dealt']} · took {$enc['damage_taken']}";
@@ -143,6 +147,11 @@ final class MailReport
             }
             foreach ($enc['materials'] ?? [] as $mat) {
                 $lines[] = "    ► Material: {$mat['name']} ×{$mat['qty']}";
+            }
+            foreach ($enc['log'] ?? [] as $log) {
+                if (($log['ev'] ?? null) === 'rare_event' && ($log['code'] ?? null) !== 'ambush') {
+                    $lines[] = '    ★ '.($log['summary'] ?? 'A rare event.');
+                }
             }
         }
         if ($result['outcome'] === 'cleared' && ! empty($result['clear_bonus'])) {
@@ -246,6 +255,15 @@ final class MailReport
             'lost_items' => array_map($brief, $result['lost_items']),
             'injury' => $result['injury'],
             'consumables_used' => array_map(fn ($row) => ['code' => $row['code'], 'qty' => $row['qty']], $result['uses']),
+            'events' => array_map(fn ($ev) => [
+                'code' => $ev['code'],
+                'after_seq' => $ev['after_seq'] ?? null,
+                'summary' => $ev['summary'] ?? null,
+                'heal' => $ev['heal'] ?? 0,
+                'buff' => $ev['buff'] ?? null,
+                'gold' => $ev['gold'] ?? 0,
+                'result' => $ev['result'] ?? null,
+            ], $result['events'] ?? []),
         ];
     }
 }

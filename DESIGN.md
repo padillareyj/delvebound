@@ -751,10 +751,13 @@ object the player edits on the Character page (Appearance tab, `POST /character/
 `App\Services\HeroLook`): `gender` (male/female), `race` (human/elf/dwarf/orc/undead), `skin` and
 `hair_color` (`#rrggbb`, hair colour may be null for the texture's own colour), `hair`
 (none/simple_parted/buzzed/buzzed_female/long/buns), `beard` (male only), `outfit`
-(peasant/ranger/ranger_hooded), `height` (90–110 %) and `build` (85–120 %). It only drives the 3D hero in
-the preview and the battle replay. Races here have **no mechanics**: stats, combat, bots, and the simulation
-never read the column. Existing heroes were backfilled with the weapon-based look they already showed; NULL
-(new sign-ups) means "pick the look from the equipped weapon".
+(peasant/ranger/ranger_hooded), `cloth` (optional outfit dye `#rrggbb`, null = natural texture),
+`eyes` (iris `#rrggbb`, default `#2a1a12`), `height` (90–110 %) and `build` (85–120 %). It only drives
+the 3D hero in the preview and the battle replay. Race silhouettes add kit bits (elf ears, orc tusks/horns,
+dwarf brow, undead eye glow) with **no mechanics**: stats, combat, bots, and the simulation never read the
+column. Older rows without `cloth`/`eyes` decode with defaults. Existing heroes were backfilled with the
+weapon-based look they already showed; NULL (new sign-ups) means "pick the look from the equipped weapon".
+The Appearance tab also offers one-click presets (Lantern Scout, Moss Witch, Ash Orc, …).
 
 ### 2.4 Growth tables
 
@@ -1106,8 +1109,23 @@ halved. When Def is 0, damage equals Attack. Example: Rey (attack 12) vs Giant R
    pouch*. Nothing is applied to the character until the end of the trip.
 2. Regen: `hp = min(max_hp, hp + round(max_hp · regen_pct/100))`.
 3. **Potion top-up:** if `hp < potion_threshold · max_hp` and a healing potion is on the belt, drink one.
-4. **Voluntary leave:** if more encounters remain and `hp < threshold · max_hp` *after* regen and
-   potions, the character goes home safely (encounter result `left_early`, trip outcome `retreated`).
+4. **Rare event** (see §4.5.1): at most `rare_events.max_per_trip` per trip, with chance
+   `rare_events.chance_after_win` after each win. Definitions live in `balance.json` (not a DB table).
+5. **Voluntary leave:** if more encounters remain and `hp < threshold · max_hp` *after* regen,
+   potions, and any non-ambush rare event, the character goes home safely (encounter result
+   `left_early`, trip outcome `retreated`).
+
+### 4.5.1 Rare events
+
+Three kinds, weighted from `balance.rare_events.pool`. All rolls use the trip RNG.
+
+| Code | Effect |
+|---|---|
+| `shrine` | Heal `shrine_heal_pct` of max HP. Roll a buff from `shrine_buffs` (Might / Stoneskin / Fortune) if not already active; it lasts for the rest of the trip. |
+| `merchant` | Add `merchant_gold_per_rec · place.rec_level` gold to the pouch (subject to the usual defeat half). |
+| `ambush` | An extra trash fight: place spawn, group size up to `max_group + ambush_extra_size` (capped), stats × `ambush_stat_mult`. Counts as a normal encounter for kills/loot/outcome; mail labels it **AMBUSH**. |
+
+Optional per-pool filters: `min_rec_level`, `place_types`. Rest / rejected / blocked trips never roll events. Mail body and payload include `events[]`.
 
 **Trip outcomes:**
 
@@ -1393,8 +1411,12 @@ Random monster cards and random card slots on gear (decision 36). Rules live in 
   Stored on `item_instances.card_slots`.
 - **Card drops.** After a kill's gear roll, a separate chance
   `min(cap, drop_chance_base · (1 + luk_drop_bonus · LUK) · boss_drop_mult?)` may create a
-  `card_instances` row named `"{Monster} Card"` with random rarity and 1–2 classic bonus keys from
-  `cards.bonus_pool` (scaled by monster level). Defeat loses unkept cards like gear.
+  `card_instances` row. Bonuses still roll from `cards.bonus_pool` (scaled by monster level), but
+  `cards.themes` bias the pick toward RO-flavoured keys for that monster's name/code (wolves → speed/crit,
+  goblins → gold/crit, golems → defense, …) with weight `theme_bias`. The display name is
+  `"{Monster} Card"` plus an epithet from the strongest bonus (`cards.epithets`, e.g. *of Swiftness*),
+  or `"MVP {Monster} Card …"` for bosses. Boss cards also use `boss_rarity_floor` (uncommon+) and
+  `boss_luck_bonus`. Defeat loses unkept cards like gear.
 - **Socketing.** The Character → Cards tab inserts a loose card into an empty socket or removes it back to the
   bag (`POST /character/cards/insert|remove|sell`). Socketed cards are `item_instance_cards`. Selling,
   forging, or feeding a piece destroys its socketed cards. Card bonuses merge into `Premium::combinedBonus`
@@ -2595,7 +2617,7 @@ runner, locking), CLI flags, tests, `tools/balance_lab.py`.
 |---|---|---|
 | **Parties** | `parties` + `party_members`. One order per party; shared encounters; monsters target by threat; round-robin loot; each member still gets their own mail. The **party** must pass every member's level gate. | Deterministic; per-character idempotency holds; no member bypasses a gate. |
 | **Crafting** | The forge (§6.9) is the first sink: two unequipped pieces of the same slot. Recipes remain later. | Atomic; crafted items have `source='craft'`. A crack destroys both pieces. |
-| **Rare events** | `events` table (trigger chance, place filter, effect JSON): wandering merchant, shrine buff, ambush. | Fire at about the configured rate and appear in the mail. |
+| **Rare events** | `balance.rare_events` (chance, weights, place filters): shrine heal+buff, wandering merchant gold, ambush fight. See §4.5.1. | Fire at about the configured rate; mail + payload list them; deterministic for a seed. |
 | **Seasons** | `seasons` table, soft reset, archived leaderboards. | Rollover is idempotent; past seasons stay viewable. |
 | **Shop v2** | Rotating/limited stock, level-scaled uncommon gear. | Stock never goes negative. |
 | **Arena (PvP)** | `arena_signups`, `arena_tournaments`, `arena_matches`. Humans opt in; bots always enter. `php artisan delve:arena` draws a random single-elimination bracket and fights each bout to 0 HP. See §15. | Deterministic for a seed; dry-run writes nothing; a knockout does not injure or drop gear; the website cannot start it. |
@@ -2662,6 +2684,9 @@ Python `sim/` and the old `src/`, `templates/`, `bin/` folders removed.
 | 35 | **Daily quests feed MU2-style systems (§17).** A daily board (login, trips, kills, clears, gold, arena) resets in Asia/Bangkok and pays Jewel Dust, Excellent Stones, Wing Feathers, and Sigil Ink. Four upgrade tracks spend those: elemental Jewels, Excellency, Wing Stars, and the Sigil Circle (five elemental sigils + a Nexus). Their bonuses fill the advanced combat sheet (§3.2.2). Progress is written by the simulation; claims and upgrades are website (or bot) writes on `characters.daily` / `characters.systems` / materials. | Need a loop that raises the new Detail stats without inventing a whole economy yet. MU Origin 2's daily → jewel / excellent / wing pattern fits; the Sigil Circle is an invented elemental ring on top. | Rey |
 | 36 | **RO-style random cards (§6.10).** Gear rolls random `card_slots` on drop (rarer = more likely / more slots); shop/starter stay at 0. Monsters can drop a random card named after them with random classic bonuses. The Character → Cards tab sockets/unsockets cards; bonuses apply in trips and the arena. Bots auto-socket. | Want the Ragnarok card feel without authoring a fixed card per monster. | Rey |
 | 34 | **Painted item icons replace the game-icons.net set.** Weapons, armor, shields, jewelry, and potions are 128×128 WebP from Flare, OSARE, Ravenmore, Scrittl, and Kit (CC0 or CC BY 3.0). No commercial-game rips. Each class keeps several icons where the packs have them; `ItemArt` hashes the template code into a plain-to-fancy window that shifts with rarity. A two-handed weapon still uses a two-handed drawing. Smoke and bandage stay SVG fallbacks. The rarity color glows a painting instead of masking it into a silhouette. | The silhouette set read as line art. Painted icons should differ from bow to bow and still match the weapon in hand. | Rey |
+| 37 | **Rare expedition events live in `balance.json`, not an `events` table.** Shrine / merchant / ambush (§4.5.1) after a won encounter. Tunable chance and weights; optional `min_rec_level` / `place_types` filters on pool rows. | M5 sketch mentioned a table; the effects are pure balance numbers with no authored per-place copy, so one balance file matches the other tunables. | Rey + design |
+| 38 | **Hero look gains outfit dye (`cloth`) and iris colour (`eyes`), plus race kit bits (horns, brow, undead glow) and Appearance presets.** Still cosmetic-only JSON on `characters.look`; legacy rows decode with defaults. | More fun customisation without new GLB packs or any sim coupling. | Rey |
+| 39 | **Monster cards keep random rolls but gain RO flavour:** `cards.themes` bias bonuses by monster name, epithets name the strongest bonus, bosses drop `MVP … Card` at uncommon+ floor, slightly higher drop rates. Still no fixed per-monster card table. | Feels like collecting Ragnarok cards without authoring 80 unique definitions. | Rey |
 
 ---
 

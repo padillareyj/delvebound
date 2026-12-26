@@ -81,6 +81,25 @@
     "boss_luck_bonus": 0.5,
     "boss_min_rarity": "uncommon"
   },
+  "rare_events": {
+    "chance_after_win": 0.15,
+    "max_per_trip": 1,
+    "shrine_heal_pct": 0.35,
+    "merchant_gold_per_rec": 12,
+    "ambush_stat_mult": 1.2,
+    "ambush_extra_size": 1,
+    "ambush_size_cap": 4,
+    "pool": [
+      {"code": "shrine", "weight": 40},
+      {"code": "merchant", "weight": 35},
+      {"code": "ambush", "weight": 25}
+    ],
+    "shrine_buffs": [
+      {"buff": "might", "weight": 40},
+      {"buff": "stoneskin", "weight": 40},
+      {"buff": "luck", "weight": 20}
+    ]
+  },
   "xp": {
     "base": 100,
     "exponent": 1.6,
@@ -118,27 +137,30 @@
     ]
   },
   "cards": {
-    "drop_chance_base": 0.04,
-    "luk_drop_bonus": 0.002,
-    "boss_drop_mult": 3.0,
-    "drop_chance_cap": 0.35,
-    "bag_cap": 40,
+    "drop_chance_base": 0.06,
+    "luk_drop_bonus": 0.0025,
+    "boss_drop_mult": 3.5,
+    "drop_chance_cap": 0.4,
+    "bag_cap": 50,
     "bot_socket_per_run": 3,
     "max_slots": 3,
+    "theme_bias": 5.0,
+    "boss_rarity_floor": "uncommon",
+    "boss_luck_bonus": 0.35,
     "slot_chances": {
-      "common": {"0": 92, "1": 8},
-      "uncommon": {"0": 70, "1": 28, "2": 2},
-      "rare": {"0": 40, "1": 45, "2": 14, "3": 1},
-      "epic": {"0": 15, "1": 40, "2": 35, "3": 10},
-      "legendary": {"0": 5, "1": 25, "2": 45, "3": 25}
+      "common": {"0": 88, "1": 12},
+      "uncommon": {"0": 65, "1": 32, "2": 3},
+      "rare": {"0": 35, "1": 45, "2": 18, "3": 2},
+      "epic": {"0": 12, "1": 38, "2": 38, "3": 12},
+      "legendary": {"0": 4, "1": 22, "2": 46, "3": 28}
     },
     "slot_luck_bonus": 0.15,
     "rarity": [
-      {"name": "common", "weight": 550, "affixes": 1, "value_mult": 1},
+      {"name": "common", "weight": 520, "affixes": 1, "value_mult": 1},
       {"name": "uncommon", "weight": 260, "affixes": 1, "value_mult": 2},
-      {"name": "rare", "weight": 130, "affixes": 2, "value_mult": 4},
-      {"name": "epic", "weight": 45, "affixes": 2, "value_mult": 10},
-      {"name": "legendary", "weight": 15, "affixes": 2, "value_mult": 25}
+      {"name": "rare", "weight": 140, "affixes": 2, "value_mult": 4},
+      {"name": "epic", "weight": 55, "affixes": 2, "value_mult": 10},
+      {"name": "legendary", "weight": 25, "affixes": 2, "value_mult": 25}
     ],
     "bonus_pool": [
       {"stat_key": "hp", "min": 8, "max": 18, "per_ilvl": 1.2},
@@ -158,6 +180,38 @@
       {"stat_key": "penetration_pct", "min": 0.4, "max": 1.2, "per_ilvl": 0.04},
       {"stat_key": "dmg_reduction_pct", "min": 0.3, "max": 1.0, "per_ilvl": 0.03},
       {"stat_key": "xp_pct", "min": 0.5, "max": 1.5, "per_ilvl": 0.05}
+    ],
+    "epithets": {
+      "hp": "of Vitality",
+      "attack": "of the Blade",
+      "defense": "of the Bulwark",
+      "mres": "of Warding",
+      "speed": "of Swiftness",
+      "crit_pct": "of Precision",
+      "crit_dmg_pct": "of Ruin",
+      "dodge_pct": "of the Wind",
+      "magic_find_pct": "of Fortune",
+      "gold_find_pct": "of Greed",
+      "hp_pct": "of the Titan",
+      "attack_pct": "of Slaughter",
+      "defense_pct": "of Ironhide",
+      "lifesteal_pct": "of the Leech",
+      "penetration_pct": "of Piercing",
+      "dmg_reduction_pct": "of Endurance",
+      "xp_pct": "of Wisdom"
+    },
+    "themes": [
+      {"match": "rat|leech|toad|puff|spore|capbeast|sprout|truffle|bolete|stalk|tendril|motile|pollen|chorister|bloom|sporer|hymn|mycel|fruiting|mothercap|host|colony|bloomking", "prefer": ["hp", "hp_pct", "defense"]},
+      {"match": "wolf|hound|fox|runner|hopper|skimmer", "prefer": ["speed", "crit_pct", "dodge_pct"]},
+      {"match": "goblin|kobold|bandit|thief|miner|foreman", "prefer": ["gold_find_pct", "crit_pct", "attack"]},
+      {"match": "bat|bird|wasp|scarab|phoenix|siren|owl", "prefer": ["dodge_pct", "speed", "crit_pct"]},
+      {"match": "skeleton|wraith|bone|grave|undead|ghost|drowned|burial|barrow", "prefer": ["lifesteal_pct", "mres", "dmg_reduction_pct"]},
+      {"match": "boar|yeti|orc|troll|ogre|brute|hulk|monolith|slab|dunehulk", "prefer": ["attack", "hp", "penetration_pct"]},
+      {"match": "drake|dragon|wyrm|serpent|snake|eel", "prefer": ["attack_pct", "penetration_pct", "hp"]},
+      {"match": "spider|scorpion|viper|reaver", "prefer": ["crit_dmg_pct", "penetration_pct", "lifesteal_pct"]},
+      {"match": "witch|imp|oracle|priest|cultist|acolyte|cantor|monk|matron|abbot|mirage|simoom|shimmer|heat|glass", "prefer": ["mres", "xp_pct", "magic_find_pct"]},
+      {"match": "golem|stone|guard|sentinel|knight|warden|castellan|gargoyle|sovereign|stair|court|spire|kiln", "prefer": ["defense", "defense_pct", "dmg_reduction_pct"]},
+      {"match": "hag|queen|captain|lord|chieftain|sandking|qanat|sirocco|dunelord|kilnkeeper", "prefer": ["attack_pct", "hp_pct", "xp_pct"]}
     ],
     "sell_base": 5,
     "sell_per_ilvl": 0.08,

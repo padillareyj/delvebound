@@ -53,6 +53,8 @@ export interface Hero {
     injury_runs_left: number;
     unread: number;
     row_version: number;
+    /** True once the player has saved a cosmetic look on the Appearance tab. */
+    look_set: boolean;
 }
 
 export interface RunStatus {
@@ -389,4 +391,8 @@ export interface HeroLook {
     outfit: 'peasant' | 'ranger' | 'ranger_hooded';
     height: number;
     build: number;
+    /** Outfit dye; null keeps the texture's own colours. */
+    cloth: string | null;
+    /** Iris colour (#rrggbb). */
+    eyes: string;
 }

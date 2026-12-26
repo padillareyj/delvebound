@@ -1,6 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import clsx from 'clsx';
-import { ArrowRight, Bot, Compass, Flame, Mail, Repeat, Skull, Sparkles, Swords, Tent } from 'lucide-react';
+import { ArrowRight, Bot, Compass, Flame, Mail, Palette, Repeat, Skull, Sparkles, Swords, Tent } from 'lucide-react';
 import { ItemGlyph } from '@/components/ItemGlyph';
 import { Bar, Empty, Gold, OutcomeChip, Panel, StatTile } from '@/components/ui';
 import { DERIVED_LABELS, PLACE_ICONS, RARITY_BORDER, RARITY_TEXT, SLOT_LABELS, derivedValue, formatDateTime, timeAgo, useTimezone } from '@/lib/format';
@@ -49,11 +49,18 @@ export default function Dashboard(props: Props) {
                         <p className="mt-1 text-sm text-ink-300">
                             Level {hero?.level} · {props.counters.trips} expeditions · {winRate}% cleared
                         </p>
-                        {hero && hero.unspent > 0 && (
-                            <Link href="/character" className="mt-4 inline-flex items-center gap-2 rounded-lg border border-lantern-400/40 bg-lantern-400/10 px-3 py-1.5 text-sm font-semibold text-lantern-200 hover:bg-lantern-400/20">
-                                <Sparkles className="size-4" /> {hero.unspent} stat point{hero.unspent === 1 ? '' : 's'} to spend
-                            </Link>
-                        )}
+                        <div className="mt-4 flex flex-wrap gap-2">
+                            {hero && hero.unspent > 0 && (
+                                <Link href="/character" className="inline-flex items-center gap-2 rounded-lg border border-lantern-400/40 bg-lantern-400/10 px-3 py-1.5 text-sm font-semibold text-lantern-200 hover:bg-lantern-400/20">
+                                    <Sparkles className="size-4" /> {hero.unspent} stat point{hero.unspent === 1 ? '' : 's'} to spend
+                                </Link>
+                            )}
+                            {hero && !hero.look_set && (
+                                <Link href="/character?tab=look" className="inline-flex items-center gap-2 rounded-lg border border-arcane-400/40 bg-arcane-400/10 px-3 py-1.5 text-sm font-semibold text-arcane-200 hover:bg-arcane-400/20">
+                                    <Palette className="size-4" /> Design your hero
+                                </Link>
+                            )}
+                        </div>
                     </div>
                     <div className="w-full max-w-sm rounded-xl border border-ink-600/70 bg-ink-950/50 p-4 backdrop-blur">
                         <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-ink-400">Next expedition</div>
