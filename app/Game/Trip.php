@@ -57,7 +57,9 @@ final class Trip
         $potionPct = (int) $char['potion_threshold_pct'];
         $affixes = $ctx['affixes'] ?? [];
         $encounters = [];
+        $events = [];
         $items = [];
+        $cards = [];
         $materials = [];
         $pouchXp = 0;
         $pouchGold = 0;
@@ -66,79 +68,19 @@ final class Trip
         $bossMet = false;
         $outcome = 'cleared';
         $won = 0;
+        $encSeq = 0;
 
         for ($seq = 1; $seq <= $planned; $seq++) {
             [$group, $isBoss] = self::buildGroup($place, $seq, $planned, $rng, $balance);
             $bossMet = $bossMet || $isBoss;
+            $encSeq++;
             $fight = Combat::runEncounter($actor, $group, $belt, $retreat, $potionPct, $rng, $balance);
             array_push($uses, ...$fight['uses']);
-            $xp = 0;
-            $gold = 0;
-            $drops = [];
-            $mats = [];
-            if ($fight['result'] === 'won') {
-                $won++;
-                foreach ($group as $monster) {
-                    $kills++;
-                    if ($monster['is_boss']) {
-                        $bossKills++;
-                    }
-                    $xp += Progression::monsterXp($monster['xp'], $monster['level'], $level, $balance);
-                    $gold += Loot::goldDrop($monster, $place, $stats['gold_find'], $rng);
-                    $drop = Loot::tryDrop($monster, $monster['loot_table'], $stats['luk'], $stats['luck'], $place, $affixes, $rng, $balance, boss: $monster['is_boss'], legendaryNames: $ctx['legendary_names'] ?? []);
-                    if ($drop) {
-                        $drop['encounter_seq'] = $seq;
-                        $drops[] = $drop;
-                        $items[] = $drop;
-                        $fight['log'][] = [
-                            'r' => $fight['rounds'],
-                            'ev' => 'loot',
-                            't' => $monster['name'],
-                            'name' => $drop['display_name'],
-                            'rarity' => $drop['rarity'],
-                        ];
-                    }
-                    foreach (Growth::rollKill($place['materials'] ?? [], (bool) $monster['is_boss'], $rng, $balance) as $mat) {
-                        Growth::addStack($materials, $mat);
-                        Growth::addStack($mats, $mat);
-                        $fight['log'][] = [
-                            'r' => $fight['rounds'],
-                            'ev' => 'mat',
-                            't' => $monster['name'],
-                            'name' => $mat['name'],
-                            'qty' => $mat['qty'],
-                        ];
-                    }
-                }
-                if ($stats['xp_mult'] != 1) {
-                    $xp = Numbers::halfUp($xp * $stats['xp_mult']);
-                }
-                $pouchXp += $xp;
-                $pouchGold += $gold;
-                $actor['hp'] = min($maxHp, $actor['hp'] + Numbers::halfUp($maxHp * $stats['regen'] / 100));
-                $potion = Combat::choosePotion($actor['hp'], $maxHp, $potionPct, $belt);
-                if ($potion !== null) {
-                    $event = Combat::drink($actor, $belt[$potion], $uses);
-                    $fight['log'][] = ['r' => $fight['rounds']] + array_merge($event, ['a' => $actor['name'], 'ev' => 'potion_topup']);
-                }
-            }
-            $encounters[] = [
-                'seq' => $seq,
-                'is_boss' => $isBoss,
-                'monsters' => array_map(fn ($m) => ['monster_id' => $m['monster_id'], 'code' => $m['code'], 'name' => $m['base_name'], 'hp' => $m['max_hp'], 'level' => $m['level'], 'is_boss' => $m['is_boss']], $group),
-                'names' => array_column($group, 'name'),
-                'result' => $fight['result'],
-                'rounds' => $fight['rounds'],
-                'damage_dealt' => $fight['damage_dealt'],
-                'damage_taken' => $fight['damage_taken'],
-                'hp_before' => $fight['hp_before'],
-                'hp_after' => $fight['hp_after'],
-                'xp' => $xp,
-                'gold' => $gold,
-                'log' => $fight['log'],
-                'drops' => $drops,
-                'materials' => $mats,
-            ];
+            [$xp, $gold, $drops, $cardDrops, $mats] = self::settleFight(
+                $fight, $group, $encSeq, $level, $place, $stats, $affixes, $rng, $balance, $ctx,
+                $actor, $maxHp, $belt, $potionPct, $uses, $items, $cards, $materials, $pouchXp, $pouchGold, $kills, $bossKills, $won,
+            );
+            $encounters[] = self::encounterRow($encSeq, $isBoss, $group, $fight, $xp, $gold, $drops, $cardDrops, $mats, eventCode: null);
             if ($fight['result'] === 'lost') {
                 $outcome = 'defeated';
                 break;
@@ -147,13 +89,73 @@ final class Trip
                 $outcome = 'retreated';
                 break;
             }
+
+            // Rare events fire after a win, before the voluntary-leave check (DESIGN.md §4.5.1).
+            if ($fight['result'] === 'won') {
+                $picked = RareEvents::maybePick($balance, $place, $rng, count($events));
+                if ($picked !== null) {
+                    $cfg = $balance['rare_events'];
+                    $code = (string) $picked['code'];
+                    if ($code === 'ambush') {
+                        $ambushGroup = RareEvents::buildAmbushGroup($place, $rng, $balance);
+                        if ($ambushGroup !== []) {
+                            $encSeq++;
+                            $ambushFight = Combat::runEncounter($actor, $ambushGroup, $belt, $retreat, $potionPct, $rng, $balance);
+                            array_push($uses, ...$ambushFight['uses']);
+                            [$axp, $agold, $adrops, $acards, $amats] = self::settleFight(
+                                $ambushFight, $ambushGroup, $encSeq, $level, $place, $stats, $affixes, $rng, $balance, $ctx,
+                                $actor, $maxHp, $belt, $potionPct, $uses, $items, $cards, $materials, $pouchXp, $pouchGold, $kills, $bossKills, $won,
+                            );
+                            $encounters[] = self::encounterRow($encSeq, false, $ambushGroup, $ambushFight, $axp, $agold, $adrops, $acards, $amats, eventCode: 'ambush');
+                            $events[] = [
+                                'code' => 'ambush',
+                                'after_seq' => $seq,
+                                'heal' => 0,
+                                'buff' => null,
+                                'gold' => 0,
+                                'summary' => 'Ambush! '.implode(', ', array_column($ambushGroup, 'name')).' — '.strtoupper(str_replace('_', ' ', $ambushFight['result'])).'.',
+                                'encounter_seq' => $encSeq,
+                                'result' => $ambushFight['result'],
+                            ];
+                            if ($ambushFight['result'] === 'lost') {
+                                $outcome = 'defeated';
+                                break;
+                            }
+                            if (in_array($ambushFight['result'], ['fled', 'exhausted'], true)) {
+                                $outcome = 'retreated';
+                                break;
+                            }
+                        }
+                    } elseif ($code === 'shrine') {
+                        $ev = RareEvents::applyShrine($cfg, $actor, $maxHp, $buffs, $stats, $balance, $rng, $seq);
+                        $events[] = $ev;
+                        $encounters[array_key_last($encounters)]['log'][] = [
+                            'r' => $fight['rounds'], 'ev' => 'rare_event', 'code' => 'shrine',
+                            'heal' => $ev['heal'], 'buff' => $ev['buff'], 'summary' => $ev['summary'],
+                        ];
+                    } elseif ($code === 'merchant') {
+                        $ev = RareEvents::applyMerchant($cfg, $place, $seq);
+                        $pouchGold += $ev['gold'];
+                        $events[] = $ev;
+                        $encounters[array_key_last($encounters)]['log'][] = [
+                            'r' => $fight['rounds'], 'ev' => 'rare_event', 'code' => 'merchant',
+                            'gold' => $ev['gold'], 'summary' => $ev['summary'],
+                        ];
+                    }
+                }
+            }
+
+            if ($outcome !== 'cleared') {
+                break;
+            }
             if ($seq < $planned && $actor['hp'] < $retreat / 100 * $maxHp) {
                 $outcome = 'retreated';
                 $encounters[] = [
-                    'seq' => $seq + 1, 'is_boss' => false, 'monsters' => [], 'names' => [], 'result' => 'left_early',
+                    'seq' => $encSeq + 1, 'is_boss' => false, 'is_event' => false, 'event_code' => null,
+                    'monsters' => [], 'names' => [], 'result' => 'left_early',
                     'rounds' => 0, 'damage_dealt' => 0, 'damage_taken' => 0,
                     'hp_before' => $actor['hp'], 'hp_after' => $actor['hp'], 'xp' => 0, 'gold' => 0,
-                    'log' => [['ev' => 'left_early']], 'drops' => [], 'materials' => [],
+                    'log' => [['ev' => 'left_early']], 'drops' => [], 'cards' => [], 'materials' => [],
                 ];
                 break;
             }
@@ -177,6 +179,8 @@ final class Trip
         $goldGained = $pouchGold;
         $keptItems = $items;
         $lostItems = [];
+        $keptCards = $cards;
+        $lostCards = [];
         $keptMaterials = $materials;
         $lostMaterials = [];
         if ($outcome === 'defeated') {
@@ -185,6 +189,8 @@ final class Trip
             $clearBonus = 0;
             $lostItems = $items;
             $keptItems = [];
+            $lostCards = $cards;
+            $keptCards = [];
             $lostMaterials = $materials;
             $keptMaterials = [];
         }
@@ -240,6 +246,8 @@ final class Trip
             'levels' => $progressed['levels'],
             'items' => $autosell['kept'],
             'lost_items' => $lostItems,
+            'cards' => $keptCards,
+            'lost_cards' => $lostCards,
             'autosell_owned' => $autosell['sold_owned'],
             'autosell_new' => $autosell['sold_new'],
             'materials' => $keptMaterials,
@@ -255,6 +263,7 @@ final class Trip
             'belt_after' => $belt,
             'stats' => $stats,
             'best_place' => $best,
+            'events' => $events,
             'rng_seed' => ($ctx['run_seed'] ?? '').':'.$char['id'],
         ];
     }
@@ -288,6 +297,8 @@ final class Trip
             'levels' => [],
             'items' => [],
             'lost_items' => [],
+            'cards' => [],
+            'lost_cards' => [],
             'autosell_owned' => [],
             'autosell_new' => [],
             'materials' => [],
@@ -303,7 +314,148 @@ final class Trip
             'belt_after' => [],
             'stats' => [],
             'best_place' => false,
+            'events' => [],
             'rng_seed' => ($ctx['run_seed'] ?? '').':'.$char['id'],
+        ];
+    }
+
+    /**
+     * Award pouch loot / regen after a fight. Mutates trip accumulators when the fight was won.
+     *
+     * @return array{0:int,1:int,2:list<array>,3:list<array>,4:list<array>}
+     */
+    private static function settleFight(
+        array &$fight,
+        array $group,
+        int $encSeq,
+        int $level,
+        array $place,
+        array $stats,
+        array $affixes,
+        Rng $rng,
+        array $balance,
+        array $ctx,
+        array &$actor,
+        int $maxHp,
+        array &$belt,
+        int $potionPct,
+        array &$uses,
+        array &$items,
+        array &$cards,
+        array &$materials,
+        int &$pouchXp,
+        int &$pouchGold,
+        int &$kills,
+        int &$bossKills,
+        int &$won,
+    ): array {
+        $xp = 0;
+        $gold = 0;
+        $drops = [];
+        $cardDrops = [];
+        $mats = [];
+        if ($fight['result'] !== 'won') {
+            return [$xp, $gold, $drops, $cardDrops, $mats];
+        }
+        $won++;
+        foreach ($group as $monster) {
+            $kills++;
+            if ($monster['is_boss']) {
+                $bossKills++;
+            }
+            $xp += Progression::monsterXp($monster['xp'], $monster['level'], $level, $balance);
+            $gold += Loot::goldDrop($monster, $place, $stats['gold_find'], $rng);
+            $drop = Loot::tryDrop($monster, $monster['loot_table'], $stats['luk'], $stats['luck'], $place, $affixes, $rng, $balance, boss: $monster['is_boss'], legendaryNames: $ctx['legendary_names'] ?? []);
+            if ($drop) {
+                $drop['encounter_seq'] = $encSeq;
+                $drops[] = $drop;
+                $items[] = $drop;
+                $fight['log'][] = [
+                    'r' => $fight['rounds'],
+                    'ev' => 'loot',
+                    't' => $monster['name'],
+                    'name' => $drop['display_name'],
+                    'rarity' => $drop['rarity'],
+                ];
+            }
+            $card = Cards::tryDrop($monster, (float) $stats['luck'] + (float) ($place['rarity_bonus'] ?? 0), (int) $stats['luk'], $balance, $rng);
+            if ($card) {
+                $card['encounter_seq'] = $encSeq;
+                $cardDrops[] = $card;
+                $cards[] = $card;
+                $fight['log'][] = [
+                    'r' => $fight['rounds'],
+                    'ev' => 'card',
+                    't' => $monster['name'],
+                    'name' => $card['display_name'],
+                    'rarity' => $card['rarity'],
+                ];
+            }
+            foreach (Growth::rollKill($place['materials'] ?? [], (bool) $monster['is_boss'], $rng, $balance) as $mat) {
+                Growth::addStack($materials, $mat);
+                Growth::addStack($mats, $mat);
+                $fight['log'][] = [
+                    'r' => $fight['rounds'],
+                    'ev' => 'mat',
+                    't' => $monster['name'],
+                    'name' => $mat['name'],
+                    'qty' => $mat['qty'],
+                ];
+            }
+        }
+        if ($stats['xp_mult'] != 1) {
+            $xp = Numbers::halfUp($xp * $stats['xp_mult']);
+        }
+        $pouchXp += $xp;
+        $pouchGold += $gold;
+        $actor['hp'] = min($maxHp, $actor['hp'] + Numbers::halfUp($maxHp * $stats['regen'] / 100));
+        $potion = Combat::choosePotion($actor['hp'], $maxHp, $potionPct, $belt);
+        if ($potion !== null) {
+            $event = Combat::drink($actor, $belt[$potion], $uses);
+            $fight['log'][] = ['r' => $fight['rounds']] + array_merge($event, ['a' => $actor['name'], 'ev' => 'potion_topup']);
+        }
+
+        return [$xp, $gold, $drops, $cardDrops, $mats];
+    }
+
+    private static function encounterRow(
+        int $seq,
+        bool $isBoss,
+        array $group,
+        array $fight,
+        int $xp,
+        int $gold,
+        array $drops,
+        array $cardDrops,
+        array $mats,
+        ?string $eventCode,
+    ): array {
+        return [
+            'seq' => $seq,
+            'is_boss' => $isBoss,
+            'is_event' => $eventCode !== null,
+            'event_code' => $eventCode,
+            'monsters' => array_map(fn ($m) => [
+                'monster_id' => $m['monster_id'],
+                'code' => $m['code'],
+                'name' => $m['base_name'],
+                'hp' => $m['max_hp'],
+                'level' => $m['level'],
+                'is_boss' => $m['is_boss'],
+            ], $group),
+            'names' => array_column($group, 'name'),
+            'result' => $fight['result'],
+            'rounds' => $fight['rounds'],
+            'damage_dealt' => $fight['damage_dealt'],
+            'damage_taken' => $fight['damage_taken'],
+            'hp_before' => $fight['hp_before'],
+            'hp_after' => $fight['hp_after'],
+            'xp' => $xp,
+            'gold' => $gold,
+            'log' => $fight['log'],
+            'drops' => $drops,
+            'cards' => $cardDrops,
+            'materials' => $mats,
         ];
     }
 

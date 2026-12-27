@@ -130,7 +130,11 @@ final class MailReport
         $lines[] = '';
         foreach ($result['encounters'] as $enc) {
             $names = implode(', ', $enc['names'] ?? []) ?: 'the road ahead';
-            $title = $enc['is_boss'] ? "#{$enc['seq']}  BOSS: {$names}" : "#{$enc['seq']}  {$names}";
+            $title = match (true) {
+                ($enc['event_code'] ?? null) === 'ambush' => "#{$enc['seq']}  AMBUSH: {$names}",
+                ! empty($enc['is_boss']) => "#{$enc['seq']}  BOSS: {$names}",
+                default => "#{$enc['seq']}  {$names}",
+            };
             $lines[] = "{$title}  ".strtoupper(str_replace('_', ' ', $enc['result']))." in {$enc['rounds']} rounds   HP {$enc['hp_before']} → {$enc['hp_after']}";
             if ($enc['xp'] || $enc['gold']) {
                 $lines[] = "    +{$enc['xp']} XP · +{$enc['gold']} g · dealt {$enc['damage_dealt']} · took {$enc['damage_taken']}";
@@ -138,8 +142,16 @@ final class MailReport
             foreach ($enc['drops'] ?? [] as $drop) {
                 $lines[] = '    ► Loot: '.self::itemLine($drop);
             }
+            foreach ($enc['cards'] ?? [] as $card) {
+                $lines[] = '    ► Card: '.self::cardLine($card);
+            }
             foreach ($enc['materials'] ?? [] as $mat) {
                 $lines[] = "    ► Material: {$mat['name']} ×{$mat['qty']}";
+            }
+            foreach ($enc['log'] ?? [] as $log) {
+                if (($log['ev'] ?? null) === 'rare_event' && ($log['code'] ?? null) !== 'ambush') {
+                    $lines[] = '    ★ '.($log['summary'] ?? 'A rare event.');
+                }
             }
         }
         if ($result['outcome'] === 'cleared' && ! empty($result['clear_bonus'])) {
@@ -159,6 +171,9 @@ final class MailReport
             $lines[] = 'Defeat: XP and gold halved. Everything found on this trip was lost.';
             foreach ($result['lost_items'] as $drop) {
                 $lines[] = '    Lost: '.self::itemLine($drop);
+            }
+            foreach ($result['lost_cards'] ?? [] as $card) {
+                $lines[] = '    Lost: '.self::cardLine($card);
             }
             foreach ($result['lost_materials'] ?? [] as $mat) {
                 $lines[] = "    Lost: {$mat['name']} ×{$mat['qty']}";
@@ -185,7 +200,15 @@ final class MailReport
 
     private static function itemLine(array $item): string
     {
-        return "{$item['display_name']} [{$item['rarity']}, ilvl {$item['item_level']}]";
+        $slots = (int) ($item['card_slots'] ?? 0);
+        $extra = $slots > 0 ? ", {$slots} slot".($slots === 1 ? '' : 's') : '';
+
+        return "{$item['display_name']} [{$item['rarity']}, ilvl {$item['item_level']}{$extra}]";
+    }
+
+    private static function cardLine(array $card): string
+    {
+        return "{$card['display_name']} [{$card['rarity']}, ilvl {$card['item_level']}]";
     }
 
     private static function payload(array $result, int $runId, int $tripNo): array
@@ -198,7 +221,15 @@ final class MailReport
                 $bossCode = $enc['monsters'][0]['code'] ?? $enc['monsters'][0]['name'];
             }
         }
-        $brief = fn ($item) => ['rarity' => $item['rarity'], 'name' => $item['display_name']];
+        $brief = fn ($item) => [
+            'rarity' => $item['rarity'],
+            'name' => $item['display_name'],
+            'slot' => $item['slot'] ?? $item['template_slot'] ?? null,
+            'item_type' => $item['item_type'] ?? null,
+            'two_handed' => (bool) ($item['two_handed'] ?? false),
+            'code' => $item['code'] ?? null,
+            'icon' => ItemArt::icon($item),
+        ];
 
         return [
             'v' => 1,
@@ -224,6 +255,15 @@ final class MailReport
             'lost_items' => array_map($brief, $result['lost_items']),
             'injury' => $result['injury'],
             'consumables_used' => array_map(fn ($row) => ['code' => $row['code'], 'qty' => $row['qty']], $result['uses']),
+            'events' => array_map(fn ($ev) => [
+                'code' => $ev['code'],
+                'after_seq' => $ev['after_seq'] ?? null,
+                'summary' => $ev['summary'] ?? null,
+                'heal' => $ev['heal'] ?? 0,
+                'buff' => $ev['buff'] ?? null,
+                'gold' => $ev['gold'] ?? 0,
+                'result' => $ev['result'] ?? null,
+            ], $result['events'] ?? []),
         ];
     }
 }

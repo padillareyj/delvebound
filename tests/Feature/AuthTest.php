@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
@@ -72,6 +73,21 @@ class AuthTest extends TestCase
         DB::connection('admin')->table('accounts')->update(['locked_until' => null]);
         $this->post('/login', ['username' => 'rey', 'password' => 'correct horse battery'])->assertRedirect('/');
         $this->assertAuthenticated();
+    }
+
+    public function test_login_is_rate_limited_per_username_and_ip(): void
+    {
+        RateLimiter::clear('login:ghost|127.0.0.1');
+        for ($i = 0; $i < 10; $i++) {
+            $this->post('/login', ['username' => 'ghost', 'password' => 'whatever'])->assertSessionHasErrors('username');
+        }
+        $this->post('/login', ['username' => 'GHOST', 'password' => 'whatever'])
+            ->assertSessionHasErrors(['username' => 'Too many failed sign-in attempts. Try again in 10 minute(s).']);
+
+        // A different username from the same IP is unaffected.
+        $this->post('/login', ['username' => 'other', 'password' => 'whatever'])
+            ->assertSessionHasErrors(['username' => 'Invalid username or password.']);
+        RateLimiter::clear('login:ghost|127.0.0.1');
     }
 
     public function test_existing_bcrypt_hashes_still_log_in(): void
